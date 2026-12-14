@@ -1,0 +1,18 @@
+{
+  "histogram_equalization": {},
+  "clahe": {
+    "clip": 1,
+    "tile": 8
+  },
+  "gamma_correction": {
+    "gamma": 0.8
+  },
+  "unsharp_masking": {
+    "sigma": 0.8,
+    "amount": 0.5
+  },
+  "wiener_filtering": {
+    "size": 7,
+    "noise": 50
+  }
+}

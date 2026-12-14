@@ -1,0 +1,13 @@
+histogram_equalization {}
+clahe {'clip': 1, 'tile': 8}
+gamma_correction {'gamma': 0.8}
+unsharp_masking {'sigma': 0.8, 'amount': 0.5}
+wiener_filtering {'size': 7, 'noise': 50}
+                                MSE       PSNR      SSIM
+method                                                  
+blurred                  582.289356  22.434386  0.646586
+clahe                    678.631124  20.848496  0.618810
+gamma_correction         792.385113  19.678912  0.629495
+histogram_equalization  5388.798538  11.914415  0.422228
+unsharp_masking          582.821952  22.427567  0.645234
+wiener_filtering         580.833074  22.475998  0.651199

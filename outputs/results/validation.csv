@@ -1,0 +1,30 @@
+method,parameters,SSIM
+histogram_equalization,{},0.4081336742854768
+clahe,"{""clip"": 1, ""tile"": 4}",0.6334968364839633
+clahe,"{""clip"": 1, ""tile"": 8}",0.641583862660867
+clahe,"{""clip"": 2, ""tile"": 4}",0.5641685672807669
+clahe,"{""clip"": 2, ""tile"": 8}",0.5809217310943018
+clahe,"{""clip"": 3, ""tile"": 4}",0.5058855633496285
+clahe,"{""clip"": 3, ""tile"": 8}",0.5243087825112623
+gamma_correction,"{""gamma"": 0.6}",0.5733775696985621
+gamma_correction,"{""gamma"": 0.8}",0.6498788077092899
+gamma_correction,"{""gamma"": 1.2}",0.6355188227603658
+gamma_correction,"{""gamma"": 1.5}",0.5177929115858961
+unsharp_masking,"{""sigma"": 0.8, ""amount"": 0.5}",0.6732345694795648
+unsharp_masking,"{""sigma"": 0.8, ""amount"": 1}",0.669217448085166
+unsharp_masking,"{""sigma"": 0.8, ""amount"": 1.5}",0.6652999005028544
+unsharp_masking,"{""sigma"": 1.5, ""amount"": 0.5}",0.669875688828568
+unsharp_masking,"{""sigma"": 1.5, ""amount"": 1}",0.6624109497096291
+unsharp_masking,"{""sigma"": 1.5, ""amount"": 1.5}",0.6542932267257662
+unsharp_masking,"{""sigma"": 2.5, ""amount"": 0.5}",0.6657524496168855
+unsharp_masking,"{""sigma"": 2.5, ""amount"": 1}",0.6536709243144111
+unsharp_masking,"{""sigma"": 2.5, ""amount"": 1.5}",0.6392520338308159
+wiener_filtering,"{""size"": 3, ""noise"": 10}",0.6769871493367288
+wiener_filtering,"{""size"": 3, ""noise"": 50}",0.6770384251218444
+wiener_filtering,"{""size"": 3, ""noise"": 150}",0.6770457342773923
+wiener_filtering,"{""size"": 5, ""noise"": 10}",0.6789235062099505
+wiener_filtering,"{""size"": 5, ""noise"": 50}",0.6790227751862268
+wiener_filtering,"{""size"": 5, ""noise"": 150}",0.6788866109990098
+wiener_filtering,"{""size"": 7, ""noise"": 10}",0.6800285466287765
+wiener_filtering,"{""size"": 7, ""noise"": 50}",0.6801892727060705
+wiener_filtering,"{""size"": 7, ""noise"": 150}",0.6793914946156171

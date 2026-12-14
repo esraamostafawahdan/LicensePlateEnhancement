@@ -1,0 +1,195 @@
+ 
+========== src\dataset_loader.py ========== 
+from pathlib import Path, PurePosixPath
+import zipfile
+import cv2
+import numpy as np
+
+class Dataset:
+    """Read the supplied archive without changing or extracting originals."""
+    def __init__(self, path):
+        self.archive = zipfile.ZipFile(path)
+        groups = {k:{} for k in ('blur','sharp')}
+        for name in self.archive.namelist():
+            p = PurePosixPath(name)
+            if p.suffix.lower() in ('.jpg','.png','.jpeg') and p.parent.name in groups:
+                group = groups[p.parent.name]
+                if p.stem in group: raise ValueError(f'Duplicate ID: {p.stem}')
+                group[p.stem] = name
+        self.groups = groups
+        self.ids = sorted(groups['blur'].keys() & groups['sharp'].keys())
+    def read(self, key, kind):
+        image = cv2.imdecode(np.frombuffer(self.archive.read(self.groups[kind][key]), np.uint8), cv2.IMREAD_COLOR)
+        if image is None: raise ValueError(f'Invalid image {key}/{kind}')
+        return image
+ 
+========== src\enhancement.py ========== 
+import cv2
+import numpy as np
+
+def histogram_equalization(x):
+    return cv2.equalizeHist(x)
+
+def clahe(x, clip=2, tile=8):
+    """Clip limit and number of tiles along each axis."""
+    return cv2.createCLAHE(clipLimit=clip,tileGridSize=(tile,tile)).apply(x)
+
+def gamma_correction(x, gamma=.8):
+    """Gamma below one brightens; above one darkens."""
+    return np.rint(255*(x.astype(float)/255)**gamma).astype(np.uint8)
+
+def unsharp_masking(x, sigma=1.5, amount=1):
+    """Gaussian standard deviation and detail gain."""
+    f=x.astype(np.float32)
+    return np.rint(np.clip(f+amount*(f-cv2.GaussianBlur(f,(0,0),sigma)),0,255)).astype(np.uint8)
+
+def wiener_filtering(x, size=3, noise=50):
+    """Local adaptive Wiener denoising; noise is variance in intensity units."""
+    f=x.astype(np.float32)
+    mean=cv2.blur(f,(size,size)); var=np.maximum(cv2.blur(f*f,(size,size))-mean*mean,0)
+    gain=np.maximum(var-noise,0)/np.maximum(var,1e-8)
+    return np.rint(np.clip(mean+gain*(f-mean),0,255)).astype(np.uint8)
+ 
+========== src\evaluation.py ========== 
+import random,json
+from pathlib import Path
+import cv2,numpy as np,pandas as pd
+from config import GRID,SEED
+from src import enhancement as e
+from src.dataset_loader import Dataset
+from src.preprocessing import grayscale
+from src.metrics import measure
+from src.visualization import comparison,histogram,charts
+
+def run(archive,out,count=600,validation=100):
+    cv2.setNumThreads(1)
+    out=Path(out)
+    for folder in ('grayscale/blur','grayscale/sharp','comparisons','histograms','charts','results',*[f'enhanced/{m}' for m in GRID]): (out/folder).mkdir(parents=True,exist_ok=True)
+    ds=Dataset(archive); ids=ds.ids.copy(); random.Random(SEED).shuffle(ids)
+    pairs={}; skipped=[]
+    for key in ids:
+        try: pairs[key]=tuple(grayscale(ds.read(key,k)) for k in ('blur','sharp'))
+        except (ValueError, OSError, cv2.error) as exc: skipped.append(str(exc)); continue
+        if pairs[key][0].shape != pairs[key][1].shape: skipped.append(key+": shape mismatch"); del pairs[key]; continue
+        if len(pairs)==count: break
+    if len(pairs)<count or not 0<validation<count: raise ValueError('Insufficient valid pairs or invalid split')
+    val=list(pairs)[:validation]; test=list(pairs)[validation:]
+    pd.DataFrame({'id':list(pairs),'split':['validation']*validation+['test']*len(test)}).to_csv(out/'results/split.csv',index=False)
+    params={}; trials=[]
+    for name,grid in GRID.items():
+        scores=[]
+        for p in grid:
+            score=float(np.mean([measure(getattr(e,name)(pairs[k][0],**p),pairs[k][1])['SSIM'] for k in val])); scores.append(score); trials.append({'method':name,'parameters':json.dumps(p),'SSIM':score})
+        params[name]=grid[int(np.argmax(scores))]; print(name,params[name],flush=True)
+    pd.DataFrame(trials).to_csv(out/'results/validation.csv',index=False)
+    (out/'results/parameters.json').write_text(json.dumps(params,indent=2))
+    rows=[]; examples=set(test[:10]); dark=sorted(test,key=lambda k:pairs[k][0].mean())[:max(1,len(test)//4)]; examples.update(dark[:2])
+    for key in test:
+        x,y=pairs[key]; items={'blurred':x,'sharp reference':y}
+        cv2.imwrite(str(out/f'grayscale/blur/{key}.png'),x); cv2.imwrite(str(out/f'grayscale/sharp/{key}.png'),y)
+        for name,p in params.items():
+            img=getattr(e,name)(x,**p); items[name]=img; cv2.imwrite(str(out/f'enhanced/{name}/{key}.png'),img)
+        for name,img in items.items():
+            if name=='sharp reference': continue
+            rows.append({'id':key,'method':name,'brightness_group':'darkest quartile' if key in dark else 'other','input_mean':float(x.mean()),**measure(img,y)})
+        if key in examples:
+            comparison(items,out/f'comparisons/{key}.png',key); histogram(items,out/f'histograms/{key}.png')
+    df=pd.DataFrame(rows); df.to_csv(out/'results/per_image.csv',index=False); summary=df.groupby('method')[['MSE','PSNR','SSIM']].mean(); summary.to_csv(out/'results/summary.csv'); df.groupby(['brightness_group','method'])[['MSE','PSNR','SSIM']].mean().to_csv(out/'results/brightness.csv'); charts(summary,out/'charts')
+    (out/'results/audit.json').write_text(json.dumps({'blur_files':len(ds.groups['blur']),'sharp_files':len(ds.groups['sharp']),'matched_ids':len(ds.ids),'unmatched_blur':len(ds.groups['blur'].keys()-ds.groups['sharp'].keys()),'unmatched_sharp':len(ds.groups['sharp'].keys()-ds.groups['blur'].keys()),'skipped':skipped,'validation':len(val),'test':len(test),'seed':SEED,'examples':sorted(examples),'dark_examples':dark[:2]},indent=2)); print(summary)
+ 
+========== src\metrics.py ========== 
+import numpy as np
+from skimage.metrics import structural_similarity
+
+def measure(x,y):
+    if x.shape!=y.shape or x.dtype!=np.uint8 or y.dtype!=np.uint8: raise ValueError('Expected matching uint8 images')
+    mse=float(np.mean((x.astype(float)-y.astype(float))**2))
+    return {'MSE':mse,'PSNR':float(10*np.log10(255**2/mse)) if mse else float('inf'),'SSIM':float(structural_similarity(x,y,data_range=255))}
+ 
+========== src\preprocessing.py ========== 
+import cv2
+
+def grayscale(image):
+    """BT.601 luminance approximation: 0.299 R + 0.587 G + 0.114 B."""
+    return cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+ 
+========== src\visualization.py ========== 
+from pathlib import Path
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import numpy as np
+
+def comparison(items,path,title):
+    fig,axes=plt.subplots(1,len(items),figsize=(2.5*len(items),2.5))
+    for ax,(name,img) in zip(axes,items.items()):
+        ax.imshow(img,cmap='gray',vmin=0,vmax=255); ax.set_title(name.replace('_',' '),fontsize=9); ax.axis('off')
+    fig.suptitle(title); fig.tight_layout(); fig.savefig(path,dpi=140); plt.close(fig)
+
+def histogram(items,path):
+    fig,ax=plt.subplots(figsize=(9,4))
+    for name,img in items.items(): ax.plot(np.bincount(img.ravel(),minlength=256)/img.size,label=name)
+    ax.set(xlabel='Intensity',ylabel='Relative frequency',title='Grayscale intensity distributions'); ax.legend(fontsize=8); fig.tight_layout(); fig.savefig(path,dpi=140); plt.close(fig)
+
+def charts(summary,out):
+    for metric in ('MSE','PSNR','SSIM'):
+        fig,ax=plt.subplots(figsize=(9,4)); s=summary[metric]; ax.barh(s.index.str.replace('_',' '),s); ax.set_xlabel(metric); ax.set_title('Held-out test mean '+metric); fig.tight_layout(); fig.savefig(out/f'{metric}.png',dpi=140); plt.close(fig)
+ 
+========== src\__init__.py ========== 
+ 
+========== tests\test_pipeline.py ========== 
+import unittest,numpy as np
+from src import enhancement as e
+from src.metrics import measure
+from src.preprocessing import grayscale
+from config import GRID
+class PipelineTests(unittest.TestCase):
+    def test_methods(self):
+        x=np.random.default_rng(42).integers(0,256,(112,224),dtype=np.uint8)
+        for name,grid in GRID.items():
+            for p in grid:
+                y=getattr(e,name)(x,**p); self.assertEqual(y.shape,x.shape); self.assertEqual(y.dtype,x.dtype)
+    def test_metrics(self):
+        x=np.zeros((112,224),np.uint8); self.assertEqual(measure(x,x)['SSIM'],1); self.assertEqual(measure(x,x)['MSE'],0); self.assertEqual(measure(x,x+10)['MSE'],100)
+    def test_gray(self):
+        self.assertEqual(grayscale(np.zeros((112,224,3),np.uint8)).shape,(112,224))
+ 
+========== config.py ========== 
+SEED = 42
+GRID = {'histogram_equalization':[{}], 'clahe':[{'clip':c,'tile':t} for c in (1,2,3) for t in (4,8)], 'gamma_correction':[{'gamma':g} for g in (.6,.8,1.2,1.5)], 'unsharp_masking':[{'sigma':s,'amount':a} for s in (.8,1.5,2.5) for a in (.5,1,1.5)], 'wiener_filtering':[{'size':s,'noise':n} for s in (3,5,7) for n in (10,50,150)]}
+ 
+========== main.py ========== 
+import argparse
+from src.evaluation import run
+if __name__=='__main__':
+    p=argparse.ArgumentParser(); p.add_argument('--dataset',default='dataset/LPBlur.zip'); p.add_argument('--output',default='outputs'); p.add_argument('--count',type=int,default=600); p.add_argument('--validation',type=int,default=100); a=p.parse_args(); run(a.dataset,a.output,a.count,a.validation)
+ 
+========== requirements.txt ========== 
+numpy
+opencv-python
+scikit-image
+pandas
+matplotlib
+ 
+========== requirements-lock.txt ========== 
+contourpy==1.4.0
+cycler==0.12.1
+fonttools==4.69.1
+ImageIO==2.38.2
+kiwisolver==1.5.1
+lazy-loader==0.6
+matplotlib==3.11.2
+networkx==3.7
+numpy==2.5.5
+opencv-python==5.1.0.95
+packaging==26.4
+pandas==3.1.2
+pillow==13.0.0
+pyparsing==3.3.3
+python-dateutil==4.0.0
+scikit-image==0.26.0
+scipy==1.18.1
+setuptools==84.2.1
+tifffile==2026.12.12
+tzdata==2026.6
+wheel==0.48.0

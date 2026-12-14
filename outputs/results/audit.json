@@ -1,0 +1,29 @@
+{
+  "blur_files": 10408,
+  "sharp_files": 10408,
+  "matched_ids": 10408,
+  "unmatched_blur": 0,
+  "unmatched_sharp": 0,
+  "skipped": [],
+  "validation": 100,
+  "test": 500,
+  "seed": 42,
+  "examples": [
+    "grab10582",
+    "grab3920",
+    "grab4449",
+    "grab4535",
+    "grab46",
+    "grab5524",
+    "grab5574",
+    "grab5580",
+    "grab7474",
+    "grab7536",
+    "grab7799",
+    "grab914"
+  ],
+  "dark_examples": [
+    "grab10582",
+    "grab5580"
+  ]
+}
